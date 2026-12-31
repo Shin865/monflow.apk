@@ -5,10 +5,15 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:money_flow/core/theme/app_theme.dart';
 import 'package:money_flow/core/theme/theme_provider.dart';
+import 'package:money_flow/core/providers/balance_visibility_provider.dart';
 import 'package:money_flow/core/routing/app_router.dart';
 import 'package:money_flow/core/widgets/splash_screen.dart';
+import 'package:money_flow/data/services/notification_service.dart';
 import 'package:money_flow/data/services/security_service.dart';
 import 'package:money_flow/features/security/screens/pin_lock_screen.dart';
+
+/// Provider penanda splash screen selesai agar tutorial awal tidak pernah berkedip.
+final splashVisibleProvider = StateProvider<bool>((ref) => true);
 
 class MoneyFlowApp extends ConsumerStatefulWidget {
   const MoneyFlowApp({super.key});
@@ -26,9 +31,17 @@ class _MoneyFlowAppState extends ConsumerState<MoneyFlowApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notif = ref.read(notificationServiceProvider);
+      notif.init().then((_) {
+        if (mounted) notif.syncDailyReminders();
+      });
+    });
     _splashTimer = Timer(const Duration(milliseconds: 1200), () {
       if (mounted) {
         setState(() => _showSplash = false);
+        ref.read(splashVisibleProvider.notifier).state = false;
       }
     });
   }
@@ -64,6 +77,9 @@ class _MoneyFlowAppState extends ConsumerState<MoneyFlowApp>
   @override
   Widget build(BuildContext context) {
     ref.watch(themeMigrationProvider);
+    ref.listen<bool>(balanceVisibilityProvider, (_, __) {
+      ref.read(notificationServiceProvider).scheduleDailyReminderSync();
+    });
     final router = ref.watch(appRouterProvider);
     final sec = ref.watch(securityServiceProvider);
 

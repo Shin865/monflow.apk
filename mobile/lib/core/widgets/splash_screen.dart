@@ -140,7 +140,7 @@ class SplashScreen extends StatelessWidget {
 
                 // Footer Version
                 Text(
-                  'v2.1.1',
+                  'v2.2.0',
                   style: TextStyle(
                     color: tokens.textMuted,
                     fontSize: 11,

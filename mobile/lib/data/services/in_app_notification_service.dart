@@ -5,10 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:money_flow/core/database/database.dart';
 import 'package:money_flow/core/formatting/formatters.dart';
 
+/// Jenis notifikasi dalam aplikasi
+enum AppNotificationType {
+  bill,
+  dailyReminder,
+}
+
 /// Model item notifikasi dalam aplikasi
 class AppNotificationItem {
-  final String id; // Kunci unik deterministik: bill_{billId}_h_{offset}
+  final String
+      id; // Kunci unik deterministik: bill_{billId}_h_{offset} atau daily_YYYYMMDD
   final int billId;
+  final AppNotificationType type;
   final String title;
   final String message;
   final DateTime scheduledTime;
@@ -18,6 +26,7 @@ class AppNotificationItem {
   const AppNotificationItem({
     required this.id,
     required this.billId,
+    this.type = AppNotificationType.bill,
     required this.title,
     required this.message,
     required this.scheduledTime,
@@ -28,6 +37,7 @@ class AppNotificationItem {
   AppNotificationItem copyWith({
     String? id,
     int? billId,
+    AppNotificationType? type,
     String? title,
     String? message,
     DateTime? scheduledTime,
@@ -37,6 +47,7 @@ class AppNotificationItem {
     return AppNotificationItem(
       id: id ?? this.id,
       billId: billId ?? this.billId,
+      type: type ?? this.type,
       title: title ?? this.title,
       message: message ?? this.message,
       scheduledTime: scheduledTime ?? this.scheduledTime,
@@ -48,6 +59,7 @@ class AppNotificationItem {
   Map<String, dynamic> toJson() => {
         'id': id,
         'billId': billId,
+        'type': type.name,
         'title': title,
         'message': message,
         'scheduledTime': scheduledTime.toIso8601String(),
@@ -56,9 +68,14 @@ class AppNotificationItem {
       };
 
   factory AppNotificationItem.fromJson(Map<String, dynamic> map) {
+    final typeName = map['type'] as String?;
+    final parsedType = typeName == AppNotificationType.dailyReminder.name
+        ? AppNotificationType.dailyReminder
+        : AppNotificationType.bill;
     return AppNotificationItem(
       id: map['id'] as String,
-      billId: map['billId'] as int,
+      billId: (map['billId'] as num?)?.toInt() ?? 0,
+      type: parsedType,
       title: map['title'] as String,
       message: map['message'] as String,
       scheduledTime: DateTime.parse(map['scheduledTime'] as String),
@@ -153,9 +170,12 @@ class InAppNotificationsNotifier
         bills.where((b) => b.isActive && b.status != BillStatus.paid).toList();
     final activeBillIds = activeUnpaidBills.map((b) => b.id).toSet();
 
-    // Hapus notifikasi dari tagihan yang sudah dihapus/lunas
-    currentItems
-        .removeWhere((id, item) => !activeBillIds.contains(item.billId));
+    // Hapus notifikasi tagihan yang sudah dihapus/lunas (pertahankan pengingat harian)
+    currentItems.removeWhere(
+      (id, item) =>
+          item.type == AppNotificationType.bill &&
+          !activeBillIds.contains(item.billId),
+    );
 
     // offsets: 7 hari, 3 hari, 1 hari, 0 hari (hari H)
     const offsets = [7, 3, 1, 0];
@@ -237,6 +257,41 @@ class InAppNotificationsNotifier
   /// Hapus satu notifikasi
   Future<void> removeNotification(String id) async {
     state = state.where((item) => item.id != id).toList();
+    await _persist();
+  }
+
+  /// Tambah/perbarui satu item pengingat harian (tanpa duplikat, kunci unik `daily_YYYYMMDD`).
+  Future<void> upsertDailyReminder({
+    required String id,
+    required String title,
+    required String message,
+    required DateTime scheduledTime,
+  }) async {
+    final currentItems = <String, AppNotificationItem>{
+      for (final item in state) item.id: item,
+    };
+    final existing = currentItems[id];
+    if (existing == null) {
+      currentItems[id] = AppNotificationItem(
+        id: id,
+        billId: 0,
+        type: AppNotificationType.dailyReminder,
+        title: title,
+        message: message,
+        scheduledTime: scheduledTime,
+        isRead: false,
+        createdAt: DateTime.now(),
+      );
+    } else {
+      currentItems[id] = existing.copyWith(
+        title: title,
+        message: message,
+        scheduledTime: scheduledTime,
+      );
+    }
+    final updatedList = currentItems.values.toList()
+      ..sort((a, b) => b.scheduledTime.compareTo(a.scheduledTime));
+    state = updatedList;
     await _persist();
   }
 

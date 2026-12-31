@@ -15,10 +15,10 @@ on:
         type: boolean
         default: true
       release_tag:
-        description: 'Release Tag (e.g. v2.0.0)'
+        description: 'Release Tag (e.g. v2.2.0)'
         required: false
         type: string
-        default: 'v2.0.0'
+        default: 'v2.2.0'
 
 permissions:
   contents: write
@@ -93,23 +93,42 @@ jobs:
           chmod 600 android/app/monflow.jks android/monflow.jks android/key.properties
           echo "Release signing configured successfully."
 
+      - name: Resolve Version
+        id: version
+        run: |
+          PUBSPEC_VERSION=$(grep '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '\r')
+          PUBSPEC_NAME=$(echo "$PUBSPEC_VERSION" | cut -d'+' -f1)
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            TAG_NAME="${{ inputs.release_tag }}"
+            BUILD_NAME="${TAG_NAME#v}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+            BUILD_NAME="${TAG_NAME#v}"
+          else
+            BUILD_NAME="$PUBSPEC_NAME"
+            TAG_NAME="v$PUBSPEC_NAME"
+          fi
+          BUILD_NUMBER=$(( 100 + ${{ github.run_number }} ))
+          echo "build_name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: $BUILD_NAME+$BUILD_NUMBER (tag: $TAG_NAME)"
+
       - name: Build Universal Release APK
         run: |
-          BUILD_NUMBER=$(( 100 + ${{ github.run_number }} ))
-          echo "Building Universal APK with versionCode=$BUILD_NUMBER..."
+          echo "Building Universal APK with versionName=${{ steps.version.outputs.build_name }} versionCode=${{ steps.version.outputs.build_number }}..."
           flutter build apk --release \
-            --build-number=$BUILD_NUMBER \
-            --build-name=2.0.${{ github.run_number }}
+            --build-number=${{ steps.version.outputs.build_number }} \
+            --build-name=${{ steps.version.outputs.build_name }}
           mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-release.apk ../dist/MoneyFlow-universal-release.apk
 
       - name: Build Split-per-ABI APKs
         run: |
-          BUILD_NUMBER=$(( 100 + ${{ github.run_number }} ))
-          echo "Building Split APKs with versionCode=$BUILD_NUMBER..."
+          echo "Building Split APKs with versionName=${{ steps.version.outputs.build_name }} versionCode=${{ steps.version.outputs.build_number }}..."
           flutter build apk --release --split-per-abi \
-            --build-number=$BUILD_NUMBER \
-            --build-name=2.0.${{ github.run_number }}
+            --build-number=${{ steps.version.outputs.build_number }} \
+            --build-name=${{ steps.version.outputs.build_name }}
           mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../dist/MoneyFlow-arm64-v8a-release.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../dist/MoneyFlow-armeabi-v7a-release.apk
@@ -161,8 +180,8 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || format('v2.0.{0}', github.run_number) }}
-          name: Money Flow Release ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || format('v2.0.{0}', github.run_number) }}
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: Money Flow Release ${{ steps.version.outputs.tag_name }}
           files: dist/*.apk
           draft: false
           prerelease: false

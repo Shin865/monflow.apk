@@ -7,6 +7,7 @@ import 'package:money_flow/core/widgets/common_widgets.dart';
 import 'package:money_flow/data/repositories/bill_repository.dart';
 import 'package:money_flow/data/services/in_app_notification_service.dart';
 import 'package:money_flow/data/services/notification_service.dart';
+import 'package:money_flow/features/notifications/widgets/today_summary_sheet.dart';
 
 /// Layar Notifikasi (In-App Notifications)
 class NotificationsScreen extends ConsumerStatefulWidget {
@@ -21,9 +22,9 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   @override
   void initState() {
     super.initState();
-    // Request permission kontekstual saat layar notifikasi dibuka
+    // Sinkronkan pengingat tanpa meminta izin sistem di sini (izin hanya diminta kontekstual).
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(notificationServiceProvider).requestPermission();
+      ref.read(notificationServiceProvider).scheduleDailyReminderSync();
     });
   }
 
@@ -145,7 +146,9 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
-                            Icons.receipt_long_rounded,
+                            item.type == AppNotificationType.dailyReminder
+                                ? Icons.event_note_outlined
+                                : Icons.receipt_long_rounded,
                             size: 18,
                             color: item.isRead
                                 ? tokens.textSecondary
@@ -203,8 +206,12 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                         ),
                         onTap: () {
                           notifier.markAsRead(item.id);
-                          // Buka detail tagihan terkait
-                          context.pushNamed('bill_detail', extra: item.billId);
+                          if (item.type == AppNotificationType.dailyReminder) {
+                            TodaySummarySheet.show(context);
+                          } else {
+                            context.pushNamed('bill_detail',
+                                extra: item.billId);
+                          }
                         },
                       ),
                     ),

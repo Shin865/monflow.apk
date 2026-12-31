@@ -6,6 +6,7 @@ import 'package:money_flow/core/formatting/formatters.dart';
 import 'package:money_flow/core/theme/app_theme.dart';
 import 'package:money_flow/core/widgets/common_widgets.dart';
 import 'package:money_flow/data/repositories/transaction_repository.dart';
+import 'package:money_flow/features/onboarding/widgets/dashed_hint_box.dart';
 
 /// Layar daftar transaksi dengan filter tipe dan rentang tanggal.
 ///
@@ -113,14 +114,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           }
 
           if (transactions.isEmpty) {
-            return MfEmptyState(
-              icon: Icons.receipt_long_outlined,
-              title: isFiltered
-                  ? 'Tidak ada transaksi cocok'
-                  : 'Belum ada transaksi',
-              subtitle: isFiltered
-                  ? 'Coba sesuaikan filter tipe atau tanggal transaksi Anda'
-                  : 'Catat transaksi pemasukan atau pengeluaran pertama Anda',
+            return DashedHintBox(
+              message: isFiltered
+                  ? 'Tidak ada transaksi yang cocok dengan filter ini.'
+                  : 'Belum ada transaksi. Catat yang pertama.',
               actionLabel: isFiltered ? 'Reset Filter' : 'Catat Transaksi',
               onAction: () {
                 if (isFiltered) {

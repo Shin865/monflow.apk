@@ -6,6 +6,7 @@ import 'package:money_flow/core/providers/balance_visibility_provider.dart';
 import 'package:money_flow/core/theme/app_theme.dart';
 import 'package:money_flow/core/widgets/common_widgets.dart';
 import 'package:money_flow/data/repositories/account_repository.dart';
+import 'package:money_flow/features/onboarding/widgets/dashed_hint_box.dart';
 
 /// Layar daftar akun/dompet dengan pengelompokan jenis akun.
 ///
@@ -51,11 +52,8 @@ class AccountsScreen extends ConsumerWidget {
           final accounts = snapshot.data ?? [];
 
           if (accounts.isEmpty) {
-            return MfEmptyState(
-              icon: Icons.account_balance_wallet_outlined,
-              title: 'Belum ada dompet',
-              subtitle:
-                  'Mulai dengan membuat dompet pertamamu untuk mencatat keuangan',
+            return DashedHintBox(
+              message: 'Belum ada dompet. Tambahkan yang pertama.',
               actionLabel: 'Buat Dompet',
               onAction: () => context.pushNamed('create_account'),
             );

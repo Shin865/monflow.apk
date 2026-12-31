@@ -12,7 +12,9 @@ import 'package:money_flow/data/repositories/bill_repository.dart';
 import 'package:money_flow/data/services/backup_restore_service.dart';
 import 'package:money_flow/data/services/encrypted_backup_service.dart';
 import 'package:money_flow/data/services/notification_service.dart';
+import 'package:money_flow/data/services/onboarding_service.dart';
 import 'package:money_flow/data/services/security_service.dart';
+import 'package:money_flow/features/onboarding/widgets/onboarding_sheet.dart';
 import 'package:money_flow/features/security/screens/setup_pin_dialog.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -31,12 +33,124 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isLockOnBackground = true;
   bool _canCheckBiometrics = false;
   bool _isBillReminderEnabled = true;
+  bool _isDailyReminderEnabled = true;
+  TimeOfDay _dailyReminderTime = const TimeOfDay(hour: 18, minute: 0);
+  bool _notifPermissionGranted = true;
 
   @override
   void initState() {
     super.initState();
     _loadSecuritySettings();
     _loadReminderSetting();
+    _loadDailyReminderSettings();
+  }
+
+  Future<void> _loadDailyReminderSettings() async {
+    final notif = ref.read(notificationServiceProvider);
+    final settings = await notif.loadDailyReminderSettings();
+    final granted = await notif.areNotificationsEnabled();
+    if (!mounted) return;
+    setState(() {
+      _isDailyReminderEnabled = settings.enabled;
+      _dailyReminderTime =
+          TimeOfDay(hour: settings.hour, minute: settings.minute);
+      _notifPermissionGranted = granted;
+    });
+  }
+
+  Future<void> _toggleDailyReminder(bool val) async {
+    final notif = ref.read(notificationServiceProvider);
+    if (val) {
+      final alreadyGranted = await notif.areNotificationsEnabled();
+      if (!alreadyGranted && mounted) {
+        final shouldAsk = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Izin notifikasi'),
+            content: const Text(
+              'Izin notifikasi diperlukan untuk mengirim pengingat harian tepat waktu agar catatan keuanganmu tetap rapi.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Nanti saja'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Izinkan'),
+              ),
+            ],
+          ),
+        );
+        if (shouldAsk == true) {
+          final granted = await notif.requestPermission();
+          if (mounted) {
+            setState(() => _notifPermissionGranted = granted);
+          }
+          if (!granted) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Izin notifikasi ditolak. Pengingat tetap tampil di layar Notifikasi aplikasi.',
+                  ),
+                ),
+              );
+            }
+            return;
+          }
+        } else {
+          return;
+        }
+      }
+    }
+
+    setState(() => _isDailyReminderEnabled = val);
+    await notif.saveDailyReminderSettings(
+      DailyReminderSettings(
+        enabled: val,
+        hour: _dailyReminderTime.hour,
+        minute: _dailyReminderTime.minute,
+      ),
+    );
+  }
+
+  Future<void> _pickDailyReminderTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _dailyReminderTime,
+      helpText: 'Pilih jam pengingat harian',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _dailyReminderTime = picked);
+    await ref.read(notificationServiceProvider).saveDailyReminderSettings(
+          DailyReminderSettings(
+            enabled: _isDailyReminderEnabled,
+            hour: picked.hour,
+            minute: picked.minute,
+          ),
+        );
+  }
+
+  Future<void> _sendSampleDailyReminder() async {
+    final notif = ref.read(notificationServiceProvider);
+    final ok = await notif.sendSampleDailyReminder();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Contoh pengingat harian dikirim.'
+              : 'Gagal mengirim contoh pengingat.',
+        ),
+      ),
+    );
+  }
+
+  String _formatTimeOfDay(TimeOfDay t) {
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
   }
 
   Future<void> _loadReminderSetting() async {
@@ -937,7 +1051,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Versi 2.1.1+4 • Standalone Offline',
+                      'Versi 2.2.0+5 • Standalone Offline',
                       style: TextStyle(
                         color: tokens.textMuted,
                         fontSize: 12,
@@ -1017,6 +1131,64 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 12),
+
+          _SettingsTile(
+            icon: Icons.schedule_rounded,
+            iconColor: AppColors.brandTeal,
+            title: 'Pengingat harian',
+            subtitle: _isDailyReminderEnabled
+                ? 'Aktif setiap hari pukul ${_formatTimeOfDay(_dailyReminderTime)} (jadwal tidak-tepat)'
+                : 'Pengingat harian dinonaktifkan',
+            trailing: Switch(
+              value: _isDailyReminderEnabled,
+              onChanged: _toggleDailyReminder,
+            ),
+            onTap: () => _toggleDailyReminder(!_isDailyReminderEnabled),
+          ),
+          if (_isDailyReminderEnabled) ...[
+            const SizedBox(height: 6),
+            _SettingsTile(
+              icon: Icons.access_time_rounded,
+              iconColor: AppColors.textSecondary,
+              title: 'Jam pengingat',
+              subtitle:
+                  'Saat ini ${_formatTimeOfDay(_dailyReminderTime)} waktu perangkat',
+              trailing: Text(
+                _formatTimeOfDay(_dailyReminderTime),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.brand,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              onTap: _pickDailyReminderTime,
+            ),
+            const SizedBox(height: 6),
+            _SettingsTile(
+              icon: Icons.send_outlined,
+              iconColor: AppColors.textSecondary,
+              title: 'Kirim contoh sekarang',
+              subtitle: 'Uji tampilan notifikasi dengan pesan hari ini',
+              trailing: const Icon(Icons.chevron_right_rounded,
+                  color: AppColors.textMuted),
+              onTap: _sendSampleDailyReminder,
+            ),
+          ],
+          if (!_notifPermissionGranted) ...[
+            const SizedBox(height: 6),
+            _SettingsTile(
+              icon: Icons.notifications_off_outlined,
+              iconColor: AppColors.warning,
+              title: 'Izin notifikasi belum aktif',
+              subtitle:
+                  'Aktifkan di pengaturan perangkat. Pengingat tetap muncul di layar Notifikasi aplikasi.',
+              trailing: const Icon(Icons.chevron_right_rounded,
+                  color: AppColors.textMuted),
+              onTap: () => _toggleDailyReminder(true),
+            ),
+          ],
+          const SizedBox(height: 8),
 
           _SettingsTile(
             icon: Icons.notifications_active_outlined,
@@ -1157,6 +1329,58 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     color: AppColors.textMuted),
             onTap: _isRestoring ? null : _performRestore,
           ),
+          const SizedBox(height: 24),
+
+          // Bantuan Section
+          Text(
+            'Bantuan',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: tokens.textSecondary,
+              letterSpacing: 0,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          _SettingsTile(
+            icon: Icons.menu_book_outlined,
+            iconColor: AppColors.brandTeal,
+            title: 'Lihat panduan',
+            subtitle: 'Tampilkan ulang ringkasan 3 langkah awal',
+            trailing: const Icon(Icons.chevron_right_rounded,
+                color: AppColors.textMuted),
+            onTap: () async {
+              final action = await OnboardingSheet.show(context);
+              if (!context.mounted) return;
+              if (action == OnboardingSheetAction.createFirstWallet) {
+                context.pushNamed('create_account');
+              }
+            },
+          ),
+          if (ref.watch(onboardingProvider).checklistHidden) ...[
+            const SizedBox(height: 6),
+            _SettingsTile(
+              icon: Icons.checklist_outlined,
+              iconColor: AppColors.textSecondary,
+              title: 'Tampilkan Langkah awal',
+              subtitle: 'Kembalikan daftar langkah awal di Dashboard',
+              trailing: const Icon(Icons.chevron_right_rounded,
+                  color: AppColors.textMuted),
+              onTap: () async {
+                await ref
+                    .read(onboardingProvider.notifier)
+                    .showChecklistAgain();
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content:
+                        Text('Langkah awal ditampilkan kembali di Dashboard.'),
+                  ),
+                );
+              },
+            ),
+          ],
           const SizedBox(height: 24),
 
           // About Section

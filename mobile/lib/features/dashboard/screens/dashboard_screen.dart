@@ -5,6 +5,7 @@ import 'package:money_flow/core/database/database.dart';
 import 'package:money_flow/core/formatting/formatters.dart';
 import 'package:money_flow/core/providers/balance_visibility_provider.dart';
 import 'package:money_flow/core/theme/app_theme.dart';
+import 'package:money_flow/app.dart';
 import 'package:money_flow/core/widgets/common_widgets.dart';
 import 'package:money_flow/data/repositories/account_repository.dart';
 import 'package:money_flow/data/repositories/bill_repository.dart';
@@ -15,13 +16,29 @@ import 'package:money_flow/data/repositories/purchase_plan_repository.dart';
 import 'package:money_flow/data/repositories/transaction_repository.dart';
 import 'package:money_flow/data/services/in_app_notification_service.dart';
 import 'package:money_flow/data/services/notification_service.dart';
+import 'package:money_flow/data/services/onboarding_service.dart';
+import 'package:money_flow/data/services/security_service.dart';
 import 'package:money_flow/domain/rules/investment_rules.dart';
 import 'package:money_flow/domain/rules/net_worth_rules.dart';
+import 'package:money_flow/features/notifications/widgets/today_summary_sheet.dart';
+import 'package:money_flow/features/onboarding/widgets/getting_started_card.dart';
+import 'package:money_flow/features/onboarding/widgets/onboarding_sheet.dart';
 
 /// State provider untuk bulan dan tahun yang dipilih pada dashboard.
 final selectedPeriodProvider = StateProvider<DateTime>((ref) {
   final now = DateTime.now();
   return DateTime(now.year, now.month);
+});
+
+final _dashboardAccountsCountProvider = StreamProvider<List<Account>>((ref) {
+  return ref.watch(accountRepositoryProvider).watchActiveAccounts();
+});
+
+final _dashboardTxnsCountProvider =
+    StreamProvider<List<EnrichedTransaction>>((ref) {
+  return ref
+      .watch(transactionRepositoryProvider)
+      .watchRecentTransactions(limit: 1);
 });
 
 /// Dashboard utama keuangan Money Flow — Finsave Reference & Taste-Skill.
@@ -31,11 +48,87 @@ final selectedPeriodProvider = StateProvider<DateTime>((ref) {
 /// - Dua tombol aksi berdampingan (primer charcoal + sekunder outline)
 /// - Bar statistik pemasukan vs pengeluaran proporsional dari data nyata
 /// - Baris daftar transaksi polos dengan avatar kecil dan nominal tabular +/-
-class DashboardScreen extends ConsumerWidget {
+class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends ConsumerState<DashboardScreen> {
+  bool _onboardingSheetOpen = false;
+  bool _hasAttemptedOnboardingThisSession = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Cek jika ada permintaan buka sheet "Hari ini" dari cold-start notifikasi
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final req = ref.read(openTodaySheetRequestProvider);
+      if (req > 0) {
+        ref.read(openTodaySheetRequestProvider.notifier).state = 0;
+        TodaySummarySheet.show(context);
+      }
+      _refreshOnboardingCounts();
+    });
+  }
+
+  Future<void> _refreshOnboardingCounts() async {
+    final notifier = ref.read(onboardingProvider.notifier);
+    await notifier.load();
+    if (!mounted) return;
+    final state = ref.read(onboardingProvider);
+    if (state.hasAnyTransaction && !state.dashboardSeenWithTxn) {
+      await notifier.markDashboardSeenWithTransaction();
+    }
+    _maybeShowOnboardingSheet();
+    _maybeShowCompletionSnack();
+  }
+
+  Future<void> _maybeShowOnboardingSheet() async {
+    if (!mounted ||
+        _onboardingSheetOpen ||
+        _hasAttemptedOnboardingThisSession) {
+      return;
+    }
+    final isSplashVisible = ref.read(splashVisibleProvider);
+    final isLocked = ref.read(securityServiceProvider).isAppLocked;
+    final onboarding = ref.read(onboardingProvider);
+
+    if (isSplashVisible || isLocked || !onboarding.shouldShowInitialSheet) {
+      return;
+    }
+
+    _onboardingSheetOpen = true;
+    _hasAttemptedOnboardingThisSession = true;
+    final action = await OnboardingSheet.show(context);
+    _onboardingSheetOpen = false;
+    await ref.read(onboardingProvider.notifier).markSeen();
+
+    if (!mounted) return;
+    if (action == OnboardingSheetAction.createFirstWallet) {
+      context.pushNamed('create_account');
+    }
+  }
+
+  void _maybeShowCompletionSnack() {
+    if (!mounted) return;
+    final state = ref.read(onboardingProvider);
+    if (state.allCoreStepsDone &&
+        !state.completionSnackShown &&
+        !state.checklistHidden) {
+      ref.read(onboardingProvider.notifier).markCompletionSnackShown();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Langkah awal selesai. Selamat mengatur keuangan.'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.tokens;
     final unreadNotifCount =
         ref.watch(inAppNotificationsProvider).where((n) => !n.isRead).length;
@@ -48,6 +141,61 @@ class DashboardScreen extends ConsumerWidget {
           ref
               .read(notificationServiceProvider)
               .syncAllBillReminders(next.value!);
+        }
+      },
+    );
+
+    // Dengarkan ketukan notifikasi harian untuk membuka sheet "Hari ini"
+    ref.listen<int>(openTodaySheetRequestProvider, (_, next) {
+      if (next > 0 && mounted) {
+        ref.read(openTodaySheetRequestProvider.notifier).state = 0;
+        TodaySummarySheet.show(context);
+      }
+    });
+
+    // Tampilkan tutorial awal setelah splash selesai & tidak terkunci PIN
+    ref.listen<bool>(splashVisibleProvider, (_, next) {
+      if (!next) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _maybeShowOnboardingSheet();
+        });
+      }
+    });
+    ref.listen<OnboardingState>(onboardingProvider, (_, __) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _maybeShowOnboardingSheet();
+        _maybeShowCompletionSnack();
+      });
+    });
+
+    // Dengarkan perubahan data dompet & transaksi agar status "Langkah awal" selalu real-time
+    ref.listen<AsyncValue<List<Account>>>(
+      _dashboardAccountsCountProvider,
+      (_, next) {
+        if (next.hasValue) {
+          final current = ref.read(onboardingProvider);
+          ref.read(onboardingProvider.notifier).updateCounts(
+                hasAnyAccount: next.value!.isNotEmpty,
+                hasAnyTransaction: current.hasAnyTransaction,
+              );
+        }
+      },
+    );
+    ref.listen<AsyncValue<List<EnrichedTransaction>>>(
+      _dashboardTxnsCountProvider,
+      (_, next) {
+        if (next.hasValue) {
+          final hasTxn = next.value!.isNotEmpty;
+          final current = ref.read(onboardingProvider);
+          ref.read(onboardingProvider.notifier).updateCounts(
+                hasAnyAccount: current.hasAnyAccount,
+                hasAnyTransaction: hasTxn,
+              );
+          if (hasTxn && !current.dashboardSeenWithTxn) {
+            ref
+                .read(onboardingProvider.notifier)
+                .markDashboardSeenWithTransaction();
+          }
         }
       },
     );
@@ -156,6 +304,15 @@ class DashboardScreen extends ConsumerWidget {
             children: [
               _AvailableBalanceCard(),
               const SizedBox(height: 12),
+              GettingStartedCard(
+                onDashboardStepTap: () {
+                  ref
+                      .read(onboardingProvider.notifier)
+                      .markDashboardSeenWithTransaction();
+                },
+              ),
+              if (ref.watch(onboardingProvider).shouldShowChecklist)
+                const SizedBox(height: 12),
               _FinsaveActionButtons(),
               const SizedBox(height: 12),
               _SecondaryShortcutsGrid(),
